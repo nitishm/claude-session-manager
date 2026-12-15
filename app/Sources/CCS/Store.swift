@@ -401,10 +401,6 @@ final class Store {
         }
     }
 
-    /// A running session is switched to, not opened a second time. When its Ghostty or Rex tab cannot be found,
-    /// the first click says so and a second click within a few seconds resumes it anyway.
-    private var focusMissed: String?
-
     /// Resume from the list or a menu: one running session is switched to, anything else is opened.
     func resume(_ ids: [String]) async {
         if ids.count == 1, let s = rows.first(where: { $0.id == ids[0] }) { await resumeOrFocus(s) } else { await open(ids, fork: false) }
@@ -440,37 +436,18 @@ final class Store {
         } catch { mergeError = error.localizedDescription }
     }
 
+    /// A session open in a terminal tab we can switch to is switched to. Anything else, including a session
+    /// that is also open in an editor or IDE, is resumed in the terminal, and the message says where else it is open.
     func resumeOrFocus(_ s: Session) async {
-        guard s.live != nil, focusMissed != s.id else {
-            focusMissed = nil
-            await open([s.id], fork: false)
-            return
-        }
+        guard s.live != nil else { await open([s.id], fork: false); return }
         guard let r = await run("switch", refetch: false, { try $0.focus(s.id) }) else { return }
-        if r.focused, r.editor == true {
-            // an IDE agent session has no terminal: raise the IDE, and offer to resume it in the terminal
-            let host = r.host ?? "an editor"
-            say("running in \(host): raised it. Click again to resume it in your terminal instead")
-            expireFocusMiss(s.id)
-            return
-        }
         if r.focused {
             let host = r.host ?? "its window"
             say(r.exact == true ? "switched to its \(host) window" : "raised \(host) (it cannot pick the terminal tab)")
             return
         }
-        expireFocusMiss(s.id)
-        let where_ = (r.host?.isEmpty == false) ? "no \(r.host!) window found for it" : "could not find the window it runs in"
-        say((r.error ?? where_) + ". Click again to resume it here anyway")
-    }
-
-    /// Arms "click again to resume it here" for a few seconds.
-    private func expireFocusMiss(_ id: String) {
-        focusMissed = id
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
-            if self?.focusMissed == id { self?.focusMissed = nil }
-        }
+        await open([s.id], fork: false)
+        if let h = r.host, !h.isEmpty { say("resumed in your terminal. It is also open in \(h)") }
     }
 
     /// Selects the session in the running ccs TUI and raises it, or opens a new TUI on it.

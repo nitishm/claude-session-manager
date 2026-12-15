@@ -67,7 +67,7 @@ type FocusResult struct {
 	Focused bool   `json:"focused"`
 	Host    string `json:"host,omitempty"`   // the app the session runs in, such as Ghostty or Zed
 	Exact   bool   `json:"exact,omitempty"`  // true when the session's own terminal was selected, false when only its app or window was raised
-	Editor  bool   `json:"editor,omitempty"` // the session runs inside an editor or IDE with no terminal of its own
+	Editor  bool   `json:"editor,omitempty"` // the session runs inside an editor or IDE; nothing was raised, Focused is false
 }
 
 var appRe = regexp.MustCompile(`^(.*?/([^/]+)\.app)(/|$)`)
@@ -109,7 +109,8 @@ func hostOf(pid int) (path, name string) {
 }
 
 // FocusSession switches to where a running session lives. Ghostty: its own terminal, found by title.
-// Zed, VS Code and the like: the window that has the session's folder open. Any other terminal app is raised.
+// Zed, VS Code, JetBrains IDEs and the like: not raised; the result names the editor (Editor true, Focused false)
+// so the caller can open the session in its own terminal instead. Any other terminal app is raised.
 // It reports Focused false, with no error, when the host cannot be found or is not an app.
 func (e *Engine) FocusSession(s *Session, li LiveInfo) (FocusResult, error) {
 	path, name := hostOf(li.PID)
@@ -119,14 +120,8 @@ func (e *Engine) FocusSession(s *Session, li LiveInfo) (FocusResult, error) {
 	}
 	switch {
 	case ide != "":
-		dir := li.Cwd
-		if dir == "" {
-			dir = s.Cwd
-		}
-		if err := exec.Command("open", "-a", ide, dir).Run(); err != nil {
-			return FocusResult{Host: ide, Editor: true}, fmt.Errorf("%s: %v", ide, err)
-		}
-		return FocusResult{Focused: true, Host: ide, Editor: true}, nil
+		// an IDE's agent terminal: report where it runs and leave the choice to the caller
+		return FocusResult{Host: ide, Editor: true}, nil
 	case isRexHost(name) || (name == "" && terminal() == "rex"):
 		bs, err := rexBlocks()
 		if err != nil {
@@ -154,14 +149,7 @@ end tell`, id)
 		}
 		return FocusResult{Focused: true, Host: "Ghostty", Exact: true}, nil
 	case editorApps[name]:
-		dir := li.Cwd
-		if dir == "" {
-			dir = s.Cwd
-		}
-		if err := exec.Command("open", "-a", path, dir).Run(); err != nil {
-			return FocusResult{Host: name}, fmt.Errorf("%s: %v", name, err)
-		}
-		return FocusResult{Focused: true, Host: name, Editor: true}, nil
+		return FocusResult{Host: name, Editor: true}, nil
 	case name != "":
 		if err := exec.Command("open", "-a", path).Run(); err != nil {
 			return FocusResult{Host: name}, fmt.Errorf("%s: %v", name, err)
