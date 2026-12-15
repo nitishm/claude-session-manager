@@ -23,9 +23,10 @@ type LiveInfo struct {
 	ID        string `json:"id"`
 	Cwd       string `json:"cwd"`
 	Name      string `json:"name"`
-	Status    string `json:"status"`    // idle, busy, or waiting on you
-	UpdatedAt int64  `json:"updatedAt"` // unix millis
-	Kind      string `json:"kind"`      // interactive, ...
+	Status    string `json:"status"`         // idle, busy, or waiting on you
+	UpdatedAt int64  `json:"updatedAt"`      // unix millis
+	Kind      string `json:"kind"`           // interactive, ...
+	Host      string `json:"host,omitempty"` // the app it runs in: Rex, GoLand, Ghostty, ...
 }
 
 // Waiting reports whether the session is stopped on the user: running, and neither idle nor busy.
@@ -52,7 +53,7 @@ func (e *Engine) readPidFileList() (all []LiveInfo) {
 		if json.Unmarshal(b, &p) != nil || p.SessionID == "" || p.PID == 0 {
 			continue
 		}
-		all = append(all, LiveInfo{p.PID, p.SessionID, p.Cwd, p.Name, p.Status, p.UpdatedAt, p.Kind})
+		all = append(all, LiveInfo{PID: p.PID, ID: p.SessionID, Cwd: p.Cwd, Name: p.Name, Status: p.Status, UpdatedAt: p.UpdatedAt, Kind: p.Kind})
 	}
 	return
 }
@@ -81,6 +82,7 @@ func (e *Engine) ReadPids() (alive map[string]LiveInfo, dead []LiveInfo) {
 	}
 	for _, li := range all {
 		if running[li.PID] {
+			li.Host = hostLabel(li.PID)
 			alive[li.ID] = li
 		} else {
 			dead = append(dead, li)
@@ -101,6 +103,7 @@ func (e *Engine) LivePids(boot time.Time) map[string]LiveInfo {
 		if err := syscall.Kill(li.PID, 0); err != nil && err != syscall.EPERM {
 			continue
 		}
+		li.Host = cachedHost(li.PID)
 		alive[li.ID] = li
 	}
 	return alive

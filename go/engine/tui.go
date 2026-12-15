@@ -15,7 +15,7 @@ import (
 // "select this session" request (a file plus SIGUSR1) and its terminal is raised; with none
 // running, the app opens a new terminal tab that runs the TUI on that session.
 
-// TUITitle is the terminal title the TUI sets, so its Ghostty tab can be found.
+// TUITitle is the terminal title the TUI sets, so its Ghostty or Rex tab can be found.
 const TUITitle = "ccs sessions"
 
 func (e *Engine) tuiDir() string { return filepath.Join(e.CacheDir, "tui") }
@@ -101,7 +101,7 @@ func (e *Engine) ShowInTUI(id string) (TUIResult, error) {
 }
 
 // raiseTUI brings the terminal that holds the TUI process to the front. It reports the host app
-// and whether the exact tab was picked (Ghostty only; other hosts are just raised).
+// and whether the exact tab was picked (Ghostty and Rex only; other hosts are just raised).
 func raiseTUI(pid int) (host string, exact bool) {
 	// Start at the parent: when the TUI runs from the app bundle its own command line names CCS.app,
 	// which would be mistaken for the host.
@@ -111,6 +111,15 @@ func raiseTUI(pid int) (host string, exact bool) {
 	}
 	path, name := hostOf(ppid)
 	switch {
+	case isRexHost(name):
+		bs, err := rexBlocks()
+		if err == nil {
+			if blk, ok := matchRexBlock(bs, pid, TUITitle); ok && rexFocus(blk) == nil {
+				return "Rex", true
+			}
+		}
+		exec.Command("open", "-a", "Rex").Run()
+		return "Rex", false
 	case name == "Ghostty":
 		out, err := exec.Command("osascript", "-e", terminalListScript).Output()
 		if err == nil {
@@ -151,7 +160,7 @@ func tuiBinary() (string, error) {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// openTUI starts the TUI on session id in a new terminal tab (Ghostty, else iTerm or Terminal).
+// openTUI starts the TUI on session id in a new terminal tab (Rex, Ghostty, else iTerm or Terminal).
 func (e *Engine) openTUI(id string) error {
 	bin, err := tuiBinary()
 	if err != nil {
@@ -159,6 +168,8 @@ func (e *Engine) openTUI(id string) error {
 	}
 	cmd := fmt.Sprintf("%s --select %s", shellQuote(bin), shellQuote(id))
 	switch terminal() {
+	case "rex":
+		return rexRun("", "ccs", cmd)
 	case "ghostty":
 		script := fmt.Sprintf(`tell application "Ghostty"
 	set cfg to new surface configuration

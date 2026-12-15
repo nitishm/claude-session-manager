@@ -211,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /undo", s.undo)
 	m.HandleFunc("POST /open", s.open)
 	m.HandleFunc("POST /sessions/{id}/focus", s.focus)
+	m.HandleFunc("POST /sessions/{id}/stop", s.stop)
 	m.HandleFunc("POST /sessions/{id}/tui", s.showInTUI)
 	m.HandleFunc("POST /ai/brief", s.aiBrief)
 	m.HandleFunc("POST /ai/ask", s.aiAsk)
@@ -538,7 +539,39 @@ func (s *Server) focus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.eng.FocusSession(x, li)
-	out := map[string]any{"focused": res.Focused, "running": true, "host": res.Host, "exact": res.Exact}
+	out := map[string]any{"focused": res.Focused, "running": true, "host": res.Host, "exact": res.Exact, "editor": res.Editor}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	reply(w, 200, out)
+}
+
+// stop ends a running session: SIGTERM, or SIGKILL when the body asks for force.
+func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Force bool `json:"force"`
+	}
+	if r.ContentLength > 0 && !decode(w, r, &b) {
+		return
+	}
+	s.mu.Lock()
+	x := s.byID(r.PathValue("id"))
+	var li engine.LiveInfo
+	var running bool
+	if x != nil {
+		li, running = s.live[x.ID]
+	}
+	s.mu.Unlock()
+	if x == nil {
+		fail(w, 404, "no such session")
+		return
+	}
+	if !running {
+		reply(w, 200, map[string]any{"running": false, "stopped": true})
+		return
+	}
+	res, err := s.eng.StopSession(li, b.Force)
+	out := map[string]any{"running": true, "stopped": res.Stopped, "signal": res.Signal, "pid": res.PID}
 	if err != nil {
 		out["error"] = err.Error()
 	}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,5 +101,44 @@ func TestDocsArtifacts(t *testing.T) {
 	got := e.readArtifacts(p)
 	if len(got) != 1 || got[0].Title != "Interview Scorecard" || got[0].URL != "https://claude.ai/artifact/AbC123" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// A page published through the claude-artifacts MCP server has no frame-link line: the call carries the title
+// and the result carries the link. A republish leaves the title out, so the result's title is used.
+func TestArtifactsFromMCPPublish(t *testing.T) {
+	dir := t.TempDir()
+	html := filepath.Join(dir, "index.html")
+	os.WriteFile(html, []byte("<html>helix</html>"), 0o644)
+	use := func(id, tool, input string) string {
+		return `{"type":"assistant","timestamp":"2026-12-14T23:17:00Z","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"mcp__claude-artifacts__` + tool + `","input":` + input + `}]}}` + "\n"
+	}
+	res := func(id, text string) string {
+		b, _ := json.Marshal(text)
+		return `{"type":"user","timestamp":"2026-12-14T23:17:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"` + id + `","content":[{"type":"text","text":` + string(b) + `}]}]}}` + "\n"
+	}
+	body := use("t1", "publish_files", `{"title":"Editor Primer","files":[{"as":"index.html","path":"`+html+`"}]}`) +
+		res("t1", `{"slug":"00000000-0000-0000-0000-00000000000a","title":"Editor Primer","url":"https://claude.ai/artifact/FirstPage123","version":"1"}`+"\nOnce this session's watch connects ...") +
+		use("t2", "publish_files", `{"slug":"00000000-0000-0000-0000-00000000000b","files":[{"as":"index.html","path":"/gone/index.html"}]}`) +
+		res("t2", `{"slug":"00000000-0000-0000-0000-00000000000b","title":"VCS Primer","url":"https://claude.ai/artifact/SecondPage123"}`) +
+		use("t3", "publish_files", `{"title":"Old Notes","files":[]}`) +
+		res("t3", `{"slug":"00000000-0000-0000-0000-00000000000c","title":"Old Notes","url":"https://claude.ai/artifact/DeletedPage123"}`) +
+		use("t4", "delete_artifact", `{"slug":"00000000-0000-0000-0000-00000000000c","artifact_title":"Old Notes"}`) +
+		res("t4", `{"deleted":true,"slug":"00000000-0000-0000-0000-00000000000c"}`) +
+		use("t5", "get_artifact", `{"slug":"someone-elses"}`) +
+		res("t5", `{"url":"https://claude.ai/artifact/NotMine"}`)
+	e := &Engine{CacheDir: t.TempDir()}
+	got := e.readArtifacts(writeTranscript(t, dir, "mcp", body))
+	if len(got) != 2 {
+		t.Fatalf("want 2 pages (the deleted one and the get_artifact one are not listed), got %+v", got)
+	}
+	if got[0].Title != "Editor Primer" || got[0].URL != "https://claude.ai/artifact/FirstPage123" || got[0].File != html {
+		t.Errorf("first page: %+v", got[0])
+	}
+	if got[1].Title != "VCS Primer" || got[1].File != "" {
+		t.Errorf("a republish takes its title from the result, and a file that is gone is not linked: %+v", got[1])
+	}
+	if got[0].At.IsZero() {
+		t.Error("the page should carry the time it was published")
 	}
 }

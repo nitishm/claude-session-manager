@@ -147,6 +147,8 @@ func (e *Engine) OpenMerged(lead *Session, file string) error {
 	cmd := Unmarked(shellJoin(bin, prompt))
 	dir := e.workDir(lead)
 	switch terminal() {
+	case "rex":
+		return rexRun(dir, "merged", cmd)
 	case "ghostty":
 		script := fmt.Sprintf("tell application \"Ghostty\"\n  set cfg to new surface configuration\n  set initial working directory of cfg to %q\n"+
 			"  set command of cfg to %q\n  set wait after command of cfg to true\n"+

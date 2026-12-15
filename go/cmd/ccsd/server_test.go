@@ -425,6 +425,17 @@ func TestFocusNotRunning(t *testing.T) {
 	}
 }
 
+func TestStopNotRunning(t *testing.T) {
+	ts, _, _ := setup(t)
+	var out map[string]any
+	if c := call(t, ts, "POST", "/sessions/aaa/stop", nil, &out); c != 200 || out["running"] != false || out["stopped"] != true {
+		t.Errorf("a session that is not running has nothing to stop: %d %v", c, out)
+	}
+	if c := call(t, ts, "POST", "/sessions/nope/stop", map[string]bool{"force": true}, &out); c != 404 {
+		t.Errorf("unknown session = %d", c)
+	}
+}
+
 func TestMergeValidates(t *testing.T) {
 	ts, _, _ := setup(t)
 	var out map[string]any

@@ -16,6 +16,7 @@ struct Live: Codable, Hashable {
     let status: String   // idle, busy, or anything else = waiting on you
     let updatedAt: Int64 // unix millis
     let kind: String
+    let host: String?    // the app it runs in: Rex, GoLand, Ghostty, ...
 }
 
 /// Go encodes a nil slice as null. Treat null or a missing key as an empty array.
