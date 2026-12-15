@@ -25,6 +25,13 @@ struct ContentView: View {
                 Task { await store.delete(ids) }
             }
         } message: { Text("\(store.deletePreview)\n\nRunning sessions are skipped. Undo in the toolbar restores the last batch.") }
+        .confirmationDialog("Stop this running session?", isPresented: Binding(get: { store.stopping != nil }, set: { if !$0 { store.stopping = nil } }), presenting: store.stopping) { s in
+            Button("Stop", role: .destructive) { Task { await store.stop(s, force: false) } }
+            Button("Force stop (kill)", role: .destructive) { Task { await store.stop(s, force: true) } }
+        } message: { s in
+            let host = (s.live?.host?.isEmpty == false) ? " It runs in \(s.live!.host!)." : ""
+            Text("\(s.displayLabel)\(host)\n\nStop ends the process, like closing it. Anything unsaved in the session is lost. Force stop kills it at once, for a session that ignores Stop.")
+        }
         .frame(minWidth: 900, minHeight: 520)
     }
 

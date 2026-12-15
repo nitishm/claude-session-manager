@@ -200,6 +200,12 @@ struct API: Sendable {
 
     func focus(_ id: String) throws -> FocusReply { try decode(http.request("POST", "/sessions/\(id)/focus"), FocusReply.self) }
 
+    struct StopReply: Decodable { let running: Bool; let stopped: Bool; let signal: String?; let error: String? }
+
+    func stop(_ id: String, force: Bool) throws -> StopReply {
+        try decode(http.request("POST", "/sessions/\(id)/stop", body: json(["force": force]), timeout: 10), StopReply.self)
+    }
+
     struct TUIReply: Decodable { let action: String; let host: String?; let exact: Bool? }
 
     func showInTUI(_ id: String) throws -> TUIReply { try decode(http.request("POST", "/sessions/\(id)/tui"), TUIReply.self) }

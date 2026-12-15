@@ -74,6 +74,8 @@ final class Store {
     // Sheets and drafts live here rather than in @State: that macro's plugin ships only with Xcode.
     var editingTags = false
     var confirmDelete = false
+    /// The running session the user is about to stop; set to show the confirmation.
+    var stopping: Session?
     var asking: AskMode?
     var tagDraft = ""
     var askDraft = ""
@@ -434,6 +436,18 @@ final class Store {
             merging = nil
             say("opened the merged session")
         } catch { mergeError = error.localizedDescription }
+    }
+
+    /// Ends a running session. A normal quit first; force sends a kill that cannot be ignored.
+    func stop(_ s: Session, force: Bool) async {
+        guard let r = await run("stop", refetch: false, { try $0.stop(s.id, force: force) }) else { return }
+        if let e = r.error { say(e); await refresh(); return }
+        if r.stopped || !r.running {
+            say("stopped \(s.displayLabel)")
+        } else {
+            say("\(s.displayLabel) is still running. Stop it again and choose Force stop")
+        }
+        await refresh()
     }
 
     /// A session open in a terminal tab we can switch to is switched to. Anything else, including a session
