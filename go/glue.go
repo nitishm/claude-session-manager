@@ -157,7 +157,7 @@ func (m *model) saveState() { eng.SetSort(engine.Sorts[m.sortIdx]) }
 
 var sorts = engine.Sorts
 
-// focusSession switches to the Ghostty window that holds a running session.
+// focusSession switches to the terminal tab (Ghostty or Rex) that holds a running session.
 func focusSession(s *session, li engine.LiveInfo) tea.Cmd {
 	cp := *s
 	return func() tea.Msg {

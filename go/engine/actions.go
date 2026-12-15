@@ -35,7 +35,7 @@ func (e *Engine) workDir(s *Session) string {
 	return s.Cwd
 }
 
-// Open starts sessions in Ghostty, iTerm2 or Terminal.app (by $TERM_PROGRAM). tab=false: one new
+// Open starts sessions in Rex, Ghostty, iTerm2 or Terminal.app (by $TERM_PROGRAM). tab=false: one new
 // window (Ghostty: a tab per session inside it); tab=true: new tab(s) in the front window, which
 // is the one ccs is running in. fork=true resumes each as a named fork.
 // terminal names the terminal to open sessions in. TERM_PROGRAM wins (the TUI runs inside one);
@@ -46,6 +46,9 @@ func terminal() string {
 	}
 	if t := os.Getenv("TERM_PROGRAM"); t != "" {
 		return t
+	}
+	if _, ok := rexBin(); ok {
+		return "rex"
 	}
 	for _, c := range [][2]string{{"ghostty", "Ghostty"}, {"iTerm.app", "iTerm"}, {"Apple_Terminal", "Utilities/Terminal"}} {
 		for _, dir := range []string{"/Applications/", "/System/Applications/"} {
@@ -65,6 +68,9 @@ func (e *Engine) Open(ss []*Session, tab, fork bool) (int, error) {
 	term := terminal()
 	if term == "ghostty" {
 		return e.openGhostty(ss, bin, tab, fork)
+	}
+	if term == "rex" {
+		return e.openRex(ss, bin, fork)
 	}
 	var cmds []string
 	for _, s := range ss {
@@ -121,6 +127,19 @@ func (e *Engine) openGhostty(ss []*Session, bin string, tab, fork bool) (int, er
 		return 0, fmt.Errorf("ghostty: %s", strings.TrimSpace(string(out)))
 	}
 	return len(ss), nil
+}
+
+// openRex opens each session in its own Rex tab, started in the session's folder. Rex has no
+// window versus tab choice for a new terminal, so tab is ignored.
+func (e *Engine) openRex(ss []*Session, bin string, fork bool) (int, error) {
+	n := 0
+	for _, s := range ss {
+		if err := rexRun(e.workDir(s), s.Label(), Unmarked(ResumeCmd(bin, s, fork))); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // ───────────────────────── delete / undo ─────────────────────────
@@ -228,6 +247,8 @@ func OpenHere(dir string) error {
 	activate
 end tell`, dir)
 		return exec.Command("osascript", "-e", script).Run()
+	case "rex":
+		return rexShell(dir)
 	case "iTerm.app":
 		return exec.Command("open", "-a", "iTerm", dir).Start()
 	}

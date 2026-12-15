@@ -1,0 +1,168 @@
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeRex writes a stand-in rex CLI that appends its arguments to a log and prints canned output, and
+// points CCS_REX_BIN at it. outs maps the first two arguments ("block ls") to the output; "" is the default.
+// It returns the log path.
+func fakeRex(t *testing.T, outs map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args.log")
+	var cases strings.Builder
+	i := 0
+	for k, v := range outs {
+		if k == "" {
+			continue
+		}
+		f := filepath.Join(dir, "out"+string(rune('a'+i)))
+		i++
+		if err := os.WriteFile(f, []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cases.WriteString("  \"" + k + "\") cat " + f + " ;;\n")
+	}
+	def := filepath.Join(dir, "default")
+	os.WriteFile(def, []byte(outs[""]), 0o644)
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\ncase \"$1 $2\" in\n" + cases.String() + "  *) cat " + def + " ;;\nesac\n"
+	bin := filepath.Join(dir, "rex")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CCS_REX_BIN", bin)
+	return log
+}
+
+func readLog(t *testing.T, p string) []string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func TestIsRexHost(t *testing.T) {
+	for name, want := range map[string]bool{"Rex": true, "Rex Server": true, "Ghostty": false, "Zed": false, "Rexample": false, "": false} {
+		if got := isRexHost(name); got != want {
+			t.Errorf("isRexHost(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestParseRexBlockIDs(t *testing.T) {
+	ids, err := parseRexBlockIDs([]byte(`{"blocks":[{"block_id":"block:a"},{"block_id":""},{"block_id":"block:b"}]}`))
+	if err != nil || len(ids) != 2 || ids[0] != "block:a" || ids[1] != "block:b" {
+		t.Fatalf("got %v, %v", ids, err)
+	}
+	if _, err := parseRexBlockIDs([]byte("not json")); err == nil {
+		t.Error("want an error for bad JSON")
+	}
+}
+
+func TestParseRexTitle(t *testing.T) {
+	title, pid, err := parseRexTitle([]byte(`{"title":"✳ fix login","owner":{"pid":42,"name":"claude"}}`))
+	if err != nil || title != "✳ fix login" || pid != 42 {
+		t.Fatalf("got %q %d %v", title, pid, err)
+	}
+	title, pid, err = parseRexTitle([]byte(`{"title":"","owner":null}`))
+	if err != nil || title != "" || pid != 0 {
+		t.Fatalf("null owner: got %q %d %v", title, pid, err)
+	}
+}
+
+func TestMatchRexBlock(t *testing.T) {
+	bs := []rexBlock{
+		{ID: "block:1", Title: "zsh", PID: 10},
+		{ID: "block:2", Title: "✳ fix login", PID: 20},
+		{ID: "block:3", Title: "◐ other work", PID: 30},
+	}
+	if got := matchRexBlock(bs, 30, "fix login"); got != "block:3" {
+		t.Errorf("pid should win over title, got %q", got)
+	}
+	if got := matchRexBlock(bs, 999, "Fix Login"); got != "block:2" {
+		t.Errorf("title fallback (status glyph ignored), got %q", got)
+	}
+	if got := matchRexBlock(bs, 0, "nothing"); got != "" {
+		t.Errorf("no match should be empty, got %q", got)
+	}
+}
+
+func TestRexBlocksReadsEverySession(t *testing.T) {
+	log := fakeRex(t, map[string]string{
+		"ls -q":      "session:s1\nsession:s2",
+		"block ls":   `{"blocks":[{"block_id":"block:1"}]}`,
+		"block call": `{"title":"✳ fix login","owner":{"pid":7}}`,
+	})
+	bs, err := rexBlocks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the same canned block list comes back for both sessions, so two blocks are read
+	if len(bs) != 2 || bs[0].ID != "block:1" || bs[0].PID != 7 || bs[0].Title != "✳ fix login" {
+		t.Fatalf("got %+v", bs)
+	}
+	want := []string{
+		"ls -q",
+		"block ls -s session:s1 --json",
+		"block call -s session:s1 -b block:1 title",
+		"block ls -s session:s2 --json",
+		"block call -s session:s2 -b block:1 title",
+	}
+	got := readLog(t, log)
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("rex calls\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestRexRunArguments(t *testing.T) {
+	log := fakeRex(t, nil)
+	if err := rexRun("/work/dir", "my session", "claude --resume abc"); err != nil {
+		t.Fatal(err)
+	}
+	want := "run --interactive --keep-open --cwd /work/dir --label my session -- sh -c claude --resume abc"
+	if got := readLog(t, log)[0]; got != want {
+		t.Errorf("rex run args\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestRexShellAndFocus(t *testing.T) {
+	log := fakeRex(t, nil)
+	if err := rexShell("/tmp/x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rexFocus("block:9"); err != nil {
+		t.Fatal(err)
+	}
+	calls := readLog(t, log)
+	if calls[0] != "window new --cwd /tmp/x" || calls[1] != "focus block:9" {
+		t.Errorf("unexpected rex calls: %v", calls)
+	}
+}
+
+func TestRexErrorsAreReported(t *testing.T) {
+	t.Setenv("CCS_REX_BIN", filepath.Join(t.TempDir(), "missing"))
+	if err := rexRun("", "", "true"); err == nil || !strings.Contains(err.Error(), "rex not found") {
+		t.Errorf("want a rex-not-found error, got %v", err)
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "rex")
+	os.WriteFile(bin, []byte("#!/bin/sh\necho 'no such block' >&2\nexit 3\n"), 0o755)
+	t.Setenv("CCS_REX_BIN", bin)
+	if err := rexFocus("block:x"); err == nil || !strings.Contains(err.Error(), "no such block") {
+		t.Errorf("want rex's message in the error, got %v", err)
+	}
+}
+
+func TestTerminalPrefersEnv(t *testing.T) {
+	t.Setenv("CCS_TERMINAL", "")
+	t.Setenv("TERM_PROGRAM", "rex")
+	if got := terminal(); got != "rex" {
+		t.Errorf("terminal() = %q, want rex", got)
+	}
+}

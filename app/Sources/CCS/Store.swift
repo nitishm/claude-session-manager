@@ -139,9 +139,23 @@ final class Store {
         }
     }
 
+    /// The rex CLI, when Rex is installed. A Finder-launched app has no shell PATH, so the install folder is used.
+    static func rexCLI() -> URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let p = home.appendingPathComponent("Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex")
+        return FileManager.default.isExecutableFile(atPath: p.path) ? p : nil
+    }
+
     /// Opens a plain terminal window in dir, with no claude running.
     func openTerminalHere(_ dir: String) {
         let u = URL(fileURLWithPath: dir)
+        // Rex first: its CLI opens a new tab in the folder
+        if let rex = Self.rexCLI() {
+            let p = Process()
+            p.executableURL = rex
+            p.arguments = ["window", "new", "--cwd", dir]
+            do { try p.run(); return } catch { say("rex: \(error.localizedDescription)") }
+        }
         for app in ["Ghostty", "iTerm", "Utilities/Terminal"] {
             let a = URL(fileURLWithPath: "/Applications/\(app).app")
             let sys = URL(fileURLWithPath: "/System/Applications/\(app).app")
@@ -383,7 +397,7 @@ final class Store {
         }
     }
 
-    /// A running session is switched to, not opened a second time. When its Ghostty window cannot be found,
+    /// A running session is switched to, not opened a second time. When its Ghostty or Rex tab cannot be found,
     /// the first click says so and a second click within a few seconds resumes it anyway.
     private var focusMissed: String?
 

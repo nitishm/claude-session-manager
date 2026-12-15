@@ -113,6 +113,19 @@ func hostOf(pid int) (path, name string) {
 func (e *Engine) FocusSession(s *Session, li LiveInfo) (FocusResult, error) {
 	path, name := hostOf(li.PID)
 	switch {
+	case isRexHost(name) || (name == "" && terminal() == "rex"):
+		bs, err := rexBlocks()
+		if err != nil {
+			return FocusResult{Host: "Rex"}, err
+		}
+		id := matchRexBlock(bs, li.PID, s.Label(), li.Name)
+		if id == "" {
+			return FocusResult{Host: "Rex"}, nil
+		}
+		if err := rexFocus(id); err != nil {
+			return FocusResult{Host: "Rex"}, err
+		}
+		return FocusResult{Focused: true, Host: "Rex", Exact: true}, nil
 	case name == "Ghostty" || (name == "" && terminal() == "ghostty"):
 		id, err := findTerminal(s, li)
 		if err != nil || id == "" {

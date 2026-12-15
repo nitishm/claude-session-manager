@@ -46,6 +46,12 @@ cd .. && CCS_BIN=$PWD/ccs-go uv run --with pyte python tests/pty/new_test.py
 - Most tests use a temp `$HOME` with fake transcripts and a fake `claude`.
 - `fork_view.py`, `forkfilter_view.py`, `legend_view.py` and `ask_test.py` read your real sessions.
 
+## Terminals
+
+Sessions open, and running ones are focused, in Rex, Ghostty, iTerm2 or Terminal.app. The terminal comes from `$CCS_TERMINAL`, then `$TERM_PROGRAM`, then whichever is installed (Rex first).
+
+- **Rex:** uses the `rex` CLI. A session opens in a new tab started in its folder. A running session is found by the pid behind each block's title (`rex block call title`), then by title. Set `CCS_REX_BIN` if `rex` is not on `PATH`. Set `CCS_TERMINAL=rex` for a daemon started from Finder on a Mac that also has Ghostty.
+
 ## Design rules
 
 - **No process launches in hot paths.** Endpoint security tools scan every exec.
