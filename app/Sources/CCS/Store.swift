@@ -447,17 +447,29 @@ final class Store {
             return
         }
         guard let r = await run("switch", refetch: false, { try $0.focus(s.id) }) else { return }
+        if r.focused, r.editor == true {
+            // an IDE agent session has no terminal: raise the IDE, and offer to resume it in the terminal
+            let host = r.host ?? "an editor"
+            say("running in \(host): raised it. Click again to resume it in your terminal instead")
+            expireFocusMiss(s.id)
+            return
+        }
         if r.focused {
             let host = r.host ?? "its window"
             say(r.exact == true ? "switched to its \(host) window" : "raised \(host) (it cannot pick the terminal tab)")
             return
         }
-        focusMissed = s.id
+        expireFocusMiss(s.id)
         let where_ = (r.host?.isEmpty == false) ? "no \(r.host!) window found for it" : "could not find the window it runs in"
         say((r.error ?? where_) + ". Click again to resume it here anyway")
+    }
+
+    /// Arms "click again to resume it here" for a few seconds.
+    private func expireFocusMiss(_ id: String) {
+        focusMissed = id
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
-            if self?.focusMissed == s.id { self?.focusMissed = nil }
+            if self?.focusMissed == id { self?.focusMissed = nil }
         }
     }
 

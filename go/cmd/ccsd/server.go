@@ -538,7 +538,7 @@ func (s *Server) focus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.eng.FocusSession(x, li)
-	out := map[string]any{"focused": res.Focused, "running": true, "host": res.Host, "exact": res.Exact}
+	out := map[string]any{"focused": res.Focused, "running": true, "host": res.Host, "exact": res.Exact, "editor": res.Editor}
 	if err != nil {
 		out["error"] = err.Error()
 	}

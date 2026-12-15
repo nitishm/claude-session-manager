@@ -65,8 +65,9 @@ func findTerminal(s *Session, li LiveInfo) (string, error) {
 // FocusResult says what FocusSession did.
 type FocusResult struct {
 	Focused bool   `json:"focused"`
-	Host    string `json:"host,omitempty"`  // the app the session runs in, such as Ghostty or Zed
-	Exact   bool   `json:"exact,omitempty"` // true when the session's own terminal was selected, false when only its app or window was raised
+	Host    string `json:"host,omitempty"`   // the app the session runs in, such as Ghostty or Zed
+	Exact   bool   `json:"exact,omitempty"`  // true when the session's own terminal was selected, false when only its app or window was raised
+	Editor  bool   `json:"editor,omitempty"` // the session runs inside an editor or IDE with no terminal of its own
 }
 
 var appRe = regexp.MustCompile(`^(.*?/([^/]+)\.app)(/|$)`)
@@ -112,7 +113,20 @@ func hostOf(pid int) (path, name string) {
 // It reports Focused false, with no error, when the host cannot be found or is not an app.
 func (e *Engine) FocusSession(s *Session, li LiveInfo) (FocusResult, error) {
 	path, name := hostOf(li.PID)
+	ide := ""
+	if name == "" {
+		ide = jetbrainsHost(li.PID)
+	}
 	switch {
+	case ide != "":
+		dir := li.Cwd
+		if dir == "" {
+			dir = s.Cwd
+		}
+		if err := exec.Command("open", "-a", ide, dir).Run(); err != nil {
+			return FocusResult{Host: ide, Editor: true}, fmt.Errorf("%s: %v", ide, err)
+		}
+		return FocusResult{Focused: true, Host: ide, Editor: true}, nil
 	case isRexHost(name) || (name == "" && terminal() == "rex"):
 		bs, err := rexBlocks()
 		if err != nil {
@@ -147,7 +161,7 @@ end tell`, id)
 		if err := exec.Command("open", "-a", path, dir).Run(); err != nil {
 			return FocusResult{Host: name}, fmt.Errorf("%s: %v", name, err)
 		}
-		return FocusResult{Focused: true, Host: name}, nil
+		return FocusResult{Focused: true, Host: name, Editor: true}, nil
 	case name != "":
 		if err := exec.Command("open", "-a", path).Run(); err != nil {
 			return FocusResult{Host: name}, fmt.Errorf("%s: %v", name, err)

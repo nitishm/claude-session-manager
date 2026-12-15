@@ -196,7 +196,7 @@ struct API: Sendable {
         _ = try decode(http.request("POST", "/sessions/merge/open", body: json(["lead": lead, "file": file])), [String: Bool].self)
     }
 
-    struct FocusReply: Decodable { let focused: Bool; let running: Bool; let host: String?; let exact: Bool?; let error: String? }
+    struct FocusReply: Decodable { let focused: Bool; let running: Bool; let host: String?; let exact: Bool?; let editor: Bool?; let error: String? }
 
     func focus(_ id: String) throws -> FocusReply { try decode(http.request("POST", "/sessions/\(id)/focus"), FocusReply.self) }
 
