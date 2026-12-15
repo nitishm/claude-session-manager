@@ -54,6 +54,13 @@ struct SessionRow: View {
                 .font(.caption).lineLimit(1)
             }
             Spacer(minLength: 8)
+            if let host = session.live?.host, !host.isEmpty {
+                Text(host).font(.caption2.weight(.medium)).lineLimit(1)
+                    .foregroundStyle(selected ? Color.white : Color.green)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(selected ? Color.white.opacity(0.25) : Color.green.opacity(0.14), in: Capsule())
+                    .help("running in \(host)")
+            }
             ForEach(session.tags.prefix(2), id: \.self) { t in
                 Text("#" + t).font(.caption2.weight(.medium)).foregroundStyle(selected ? Color.white : Theme.tag(t)).padding(.horizontal, 6).padding(.vertical, 1)
                     .background(selected ? Color.white.opacity(0.25) : Theme.tag(t).opacity(0.14), in: Capsule())
