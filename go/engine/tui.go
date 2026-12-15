@@ -114,7 +114,7 @@ func raiseTUI(pid int) (host string, exact bool) {
 	case isRexHost(name):
 		bs, err := rexBlocks()
 		if err == nil {
-			if id := matchRexBlock(bs, pid, TUITitle); id != "" && rexFocus(id) == nil {
+			if blk, ok := matchRexBlock(bs, pid, TUITitle); ok && rexFocus(blk) == nil {
 				return "Rex", true
 			}
 		}

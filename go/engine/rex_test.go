@@ -25,6 +25,10 @@ func fakeRex(t *testing.T, outs map[string]string) string {
 		if err := os.WriteFile(f, []byte(v+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if strings.HasPrefix(v, "FAIL:") {
+			cases.WriteString("  \"" + k + "\") echo '" + strings.TrimPrefix(v, "FAIL:") + "' >&2; exit 1 ;;\n")
+			continue
+		}
 		cases.WriteString("  \"" + k + "\") cat " + f + " ;;\n")
 	}
 	def := filepath.Join(dir, "default")
@@ -55,12 +59,12 @@ func TestIsRexHost(t *testing.T) {
 	}
 }
 
-func TestParseRexBlockIDs(t *testing.T) {
-	ids, err := parseRexBlockIDs([]byte(`{"blocks":[{"block_id":"block:a"},{"block_id":""},{"block_id":"block:b"}]}`))
-	if err != nil || len(ids) != 2 || ids[0] != "block:a" || ids[1] != "block:b" {
-		t.Fatalf("got %v, %v", ids, err)
+func TestParseRexBlockList(t *testing.T) {
+	bs, err := parseRexBlockList([]byte(`{"blocks":[{"block_id":"block:a","window_id":"window:w","owner":"client:c"},{"block_id":""},{"block_id":"block:b"}]}`))
+	if err != nil || len(bs) != 2 || bs[0].ID != "block:a" || bs[0].Window != "window:w" || bs[0].Owner != "client:c" || bs[1].ID != "block:b" {
+		t.Fatalf("got %+v, %v", bs, err)
 	}
-	if _, err := parseRexBlockIDs([]byte("not json")); err == nil {
+	if _, err := parseRexBlockList([]byte("not json")); err == nil {
 		t.Error("want an error for bad JSON")
 	}
 }
@@ -82,21 +86,21 @@ func TestMatchRexBlock(t *testing.T) {
 		{ID: "block:2", Title: "✳ fix login", PID: 20},
 		{ID: "block:3", Title: "◐ other work", PID: 30},
 	}
-	if got := matchRexBlock(bs, 30, "fix login"); got != "block:3" {
-		t.Errorf("pid should win over title, got %q", got)
+	if got, _ := matchRexBlock(bs, 30, "fix login"); got.ID != "block:3" {
+		t.Errorf("pid should win over title, got %q", got.ID)
 	}
-	if got := matchRexBlock(bs, 999, "Fix Login"); got != "block:2" {
-		t.Errorf("title fallback (status glyph ignored), got %q", got)
+	if got, _ := matchRexBlock(bs, 999, "Fix Login"); got.ID != "block:2" {
+		t.Errorf("title fallback (status glyph ignored), got %q", got.ID)
 	}
-	if got := matchRexBlock(bs, 0, "nothing"); got != "" {
-		t.Errorf("no match should be empty, got %q", got)
+	if got, ok := matchRexBlock(bs, 0, "nothing"); ok {
+		t.Errorf("no match expected, got %q", got.ID)
 	}
 }
 
 func TestRexBlocksReadsEverySession(t *testing.T) {
 	log := fakeRex(t, map[string]string{
 		"ls -q":      "session:s1\nsession:s2",
-		"block ls":   `{"blocks":[{"block_id":"block:1"}]}`,
+		"block ls":   `{"blocks":[{"block_id":"block:1","window_id":"window:w","owner":"client:c"}]}`,
 		"block call": `{"title":"✳ fix login","owner":{"pid":7},"child":{"pid":3},"foreground":{"pid":7},"ancestors":[{"pid":4},{"pid":3}]}`,
 	})
 	bs, err := rexBlocks()
@@ -104,7 +108,8 @@ func TestRexBlocksReadsEverySession(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the same canned block list comes back for both sessions, so two blocks are read
-	if len(bs) != 2 || bs[0].ID != "block:1" || bs[0].PID != 7 || bs[0].Title != "✳ fix login" {
+	if len(bs) != 2 || bs[0].ID != "block:1" || bs[0].PID != 7 || bs[0].Title != "✳ fix login" ||
+		bs[0].Session != "session:s1" || bs[0].Window != "window:w" || bs[0].Owner != "client:c" {
 		t.Fatalf("got %+v", bs)
 	}
 	want := []string{
@@ -127,11 +132,11 @@ func TestMatchRexBlockByProcess(t *testing.T) {
 		{ID: "block:1", Procs: []int{10, 11}},
 		{ID: "block:2", Procs: []int{20, 21, 22}}, // the title was never set; claude is the foreground program
 	}
-	if got := matchRexBlock(bs, 21, "no such title"); got != "block:2" {
-		t.Errorf("process match, got %q", got)
+	if got, _ := matchRexBlock(bs, 21, "no such title"); got.ID != "block:2" {
+		t.Errorf("process match, got %q", got.ID)
 	}
-	if got := matchRexBlock(bs, 99, "no such title"); got != "" {
-		t.Errorf("no match should be empty, got %q", got)
+	if got, ok := matchRexBlock(bs, 99, "no such title"); ok {
+		t.Errorf("no match expected, got %q", got.ID)
 	}
 }
 
@@ -156,16 +161,46 @@ func TestRexRunArguments(t *testing.T) {
 	}
 }
 
-func TestRexShellAndFocus(t *testing.T) {
+func TestRexShell(t *testing.T) {
 	log := fakeRex(t, nil)
 	if err := rexShell("/tmp/x"); err != nil {
 		t.Fatal(err)
 	}
-	if err := rexFocus("block:9"); err != nil {
+	if got := readLog(t, log)[0]; got != "window new --cwd /tmp/x" {
+		t.Errorf("unexpected rex call: %q", got)
+	}
+}
+
+func TestRexFocusDrivesTheApp(t *testing.T) {
+	log := fakeRex(t, nil)
+	blk := rexBlock{ID: "block:9", Session: "session:s", Window: "window:w", Owner: "client:c"}
+	if err := rexFocus(blk); err != nil {
 		t.Fatal(err)
 	}
 	calls := readLog(t, log)
-	if calls[0] != "window new --cwd /tmp/x" || calls[1] != "focus block:9" {
+	if len(calls) != 1 || calls[0] != "-C client:c do session.select session_id=session:s window_id=window:w" {
+		t.Errorf("unexpected rex calls: %v", calls)
+	}
+}
+
+func TestRexFocusFallsBackWhenAppRefuses(t *testing.T) {
+	log := fakeRex(t, map[string]string{"-C client:c": "FAIL:Rex.app is not accepting actions"})
+	blk := rexBlock{ID: "block:9", Session: "session:s", Window: "window:w", Owner: "client:c"}
+	if err := rexFocus(blk); err != nil {
+		t.Fatal(err)
+	}
+	calls := readLog(t, log)
+	if len(calls) != 2 || calls[1] != "focus block:9" {
+		t.Errorf("want the app action then a plain focus, got %v", calls)
+	}
+}
+
+func TestRexFocusWithoutOwnerUsesPlainFocus(t *testing.T) {
+	log := fakeRex(t, nil)
+	if err := rexFocus(rexBlock{ID: "block:9"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := readLog(t, log); len(calls) != 1 || calls[0] != "focus block:9" {
 		t.Errorf("unexpected rex calls: %v", calls)
 	}
 }
@@ -179,7 +214,7 @@ func TestRexErrorsAreReported(t *testing.T) {
 	bin := filepath.Join(dir, "rex")
 	os.WriteFile(bin, []byte("#!/bin/sh\necho 'no such block' >&2\nexit 3\n"), 0o755)
 	t.Setenv("CCS_REX_BIN", bin)
-	if err := rexFocus("block:x"); err == nil || !strings.Contains(err.Error(), "no such block") {
+	if err := rexFocus(rexBlock{ID: "block:x"}); err == nil || !strings.Contains(err.Error(), "no such block") {
 		t.Errorf("want rex's message in the error, got %v", err)
 	}
 }

@@ -118,11 +118,11 @@ func (e *Engine) FocusSession(s *Session, li LiveInfo) (FocusResult, error) {
 		if err != nil {
 			return FocusResult{Host: "Rex"}, err
 		}
-		id := matchRexBlock(bs, li.PID, s.Label(), li.Name)
-		if id == "" {
+		blk, ok := matchRexBlock(bs, li.PID, s.Label(), li.Name)
+		if !ok {
 			return FocusResult{Host: "Rex"}, nil
 		}
-		if err := rexFocus(id); err != nil {
+		if err := rexFocus(blk); err != nil {
 			return FocusResult{Host: "Rex"}, err
 		}
 		return FocusResult{Focused: true, Host: "Rex", Exact: true}, nil

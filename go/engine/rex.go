@@ -58,29 +58,34 @@ func rex(args ...string) ([]byte, error) {
 
 // rexBlock is one Rex terminal: its id, the title a program set, and the pid of the program that set it.
 type rexBlock struct {
-	ID    string
-	Title string
-	PID   int   // the program that set the title; 0 when none did
-	Procs []int // the shell, its ancestors and the foreground program in the block
+	ID      string
+	Session string // the Rex session the block is in
+	Window  string // the tab (Rex "window") the block is in
+	Owner   string // the Rex app client that shows it
+	Title   string
+	PID     int   // the program that set the title; 0 when none did
+	Procs   []int // the shell, its ancestors and the foreground program in the block
 }
 
-// parseRexBlockIDs reads the ids out of `rex block ls --json`.
-func parseRexBlockIDs(b []byte) ([]string, error) {
+// parseRexBlockList reads the blocks out of `rex block ls --json`. Session is filled in by the caller.
+func parseRexBlockList(b []byte) ([]rexBlock, error) {
 	var d struct {
 		Blocks []struct {
-			ID string `json:"block_id"`
+			ID     string `json:"block_id"`
+			Window string `json:"window_id"`
+			Owner  string `json:"owner"`
 		} `json:"blocks"`
 	}
 	if err := json.Unmarshal(b, &d); err != nil {
 		return nil, fmt.Errorf("rex: unreadable block list: %v", err)
 	}
-	ids := make([]string, 0, len(d.Blocks))
+	bs := make([]rexBlock, 0, len(d.Blocks))
 	for _, x := range d.Blocks {
 		if x.ID != "" {
-			ids = append(ids, x.ID)
+			bs = append(bs, rexBlock{ID: x.ID, Window: x.Window, Owner: x.Owner})
 		}
 	}
-	return ids, nil
+	return bs, nil
 }
 
 // parseRexProcs reads the pids out of the result of `rex block call process`.
@@ -157,42 +162,41 @@ func rexBlocks() ([]rexBlock, error) {
 		if err != nil {
 			return nil, err
 		}
-		ids, err := parseRexBlockIDs(out)
+		listed, err := parseRexBlockList(out)
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range ids {
-			o, err := rex("block", "call", "-s", sid, "-b", id, "title")
+		for _, blk := range listed {
+			o, err := rex("block", "call", "-s", sid, "-b", blk.ID, "title")
 			if err != nil {
 				continue
 			}
-			t, pid, err := parseRexTitle(o)
-			if err != nil {
+			if blk.Title, blk.PID, err = parseRexTitle(o); err != nil {
 				continue
 			}
-			blk := rexBlock{ID: id, Title: t, PID: pid}
-			if po, err := rex("block", "call", "-s", sid, "-b", id, "process"); err == nil {
+			if po, err := rex("block", "call", "-s", sid, "-b", blk.ID, "process"); err == nil {
 				blk.Procs, _ = parseRexProcs(po)
 			}
+			blk.Session = sid
 			bs = append(bs, blk)
 		}
 	}
 	return bs, nil
 }
 
-// matchRexBlock returns the id of the block run by pid (the program that set its title, else any program
-// running in it), else the one whose title is one of names. "" if none.
-func matchRexBlock(bs []rexBlock, pid int, names ...string) string {
+// matchRexBlock returns the block run by pid (the program that set its title, else any program
+// running in it), else the one whose title is one of names.
+func matchRexBlock(bs []rexBlock, pid int, names ...string) (rexBlock, bool) {
 	if pid > 0 {
 		for _, b := range bs {
 			if b.PID == pid {
-				return b.ID
+				return b, true
 			}
 		}
 		for _, b := range bs {
 			for _, p := range b.Procs {
 				if p == pid {
-					return b.ID
+					return b, true
 				}
 			}
 		}
@@ -201,15 +205,29 @@ func matchRexBlock(bs []rexBlock, pid int, names ...string) string {
 	for _, b := range bs {
 		lines = append(lines, b.ID+"\t"+b.Title)
 	}
-	return matchTerminal(lines, names...)
+	id := matchTerminal(lines, names...)
+	for _, b := range bs {
+		if id != "" && b.ID == id {
+			return b, true
+		}
+	}
+	return rexBlock{}, false
 }
 
 // raiseRex brings the Rex app to the front. Best effort: the app may already be in front.
 func raiseRex() { exec.Command("open", "-a", "Rex").Run() }
 
-// rexFocus selects a block (Rex switches to its tab) and brings the Rex app forward.
-func rexFocus(id string) error {
-	if _, err := rex("focus", id); err != nil {
+// rexFocus shows a block's tab and brings the Rex app forward. It asks the Rex app to switch tab, which needs
+// "Remote Control" turned on in Rex's Settings > General. Without it, it falls back to `rex focus`, which moves
+// the server's active tab but may leave the app showing the old one.
+func rexFocus(b rexBlock) error {
+	if b.Owner != "" && b.Session != "" && b.Window != "" {
+		if _, err := rex("-C", b.Owner, "do", "session.select", "session_id="+b.Session, "window_id="+b.Window); err == nil {
+			raiseRex()
+			return nil
+		}
+	}
+	if _, err := rex("focus", b.ID); err != nil {
 		return err
 	}
 	raiseRex()
