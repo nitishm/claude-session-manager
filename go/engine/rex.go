@@ -234,10 +234,53 @@ func rexFocus(b rexBlock) error {
 	return nil
 }
 
-// rexRun opens cmd in a new Rex tab. dir is the starting folder ("" for Rex's default), label names the tab.
-// The tab stays open after cmd exits so its output can be read.
+// parseRexRun reads the id of the first block out of `rex run --json`.
+func parseRexRun(b []byte) (string, error) {
+	var d struct {
+		Blocks []string `json:"block_ids"`
+	}
+	if err := json.Unmarshal(b, &d); err != nil || len(d.Blocks) == 0 {
+		return "", fmt.Errorf("rex: no block in the run result")
+	}
+	return d.Blocks[0], nil
+}
+
+// rexInspect finds the session, tab and app client of a block.
+func rexInspect(id string) (rexBlock, error) {
+	out, err := rex("block", "inspect", id, "--json")
+	if err != nil {
+		return rexBlock{}, err
+	}
+	var d struct {
+		Session string `json:"session_id"`
+		Block   struct {
+			ID     string `json:"block_id"`
+			Window string `json:"window_id"`
+			Owner  string `json:"owner"`
+		} `json:"block"`
+	}
+	if err := json.Unmarshal(out, &d); err != nil {
+		return rexBlock{}, fmt.Errorf("rex: unreadable block: %v", err)
+	}
+	return rexBlock{ID: id, Session: d.Session, Window: d.Block.Window, Owner: d.Block.Owner}, nil
+}
+
+// showNew switches the Rex app to the tab that holds a new block. Opening a tab only makes it the server's
+// active one, so the app is asked to show it. Failing to find the block is not an error: the tab exists,
+// so the app is just raised.
+func showNew(blockID string) {
+	if blk, err := rexInspect(blockID); err == nil {
+		if rexFocus(blk) == nil {
+			return
+		}
+	}
+	raiseRex()
+}
+
+// rexRun opens cmd in a new Rex tab and shows it. dir is the starting folder ("" for Rex's default), label
+// names the tab. The tab stays open after cmd exits so its output can be read.
 func rexRun(dir, label, cmd string) error {
-	args := []string{"run", "--interactive", "--keep-open"}
+	args := []string{"run", "--interactive", "--keep-open", "--json"}
 	if dir != "" {
 		args = append(args, "--cwd", dir)
 	}
@@ -245,10 +288,15 @@ func rexRun(dir, label, cmd string) error {
 		args = append(args, "--label", label)
 	}
 	args = append(args, "--", "sh", "-c", cmd)
-	if _, err := rex(args...); err != nil {
+	out, err := rex(args...)
+	if err != nil {
 		return err
 	}
-	raiseRex()
+	if id, err := parseRexRun(out); err == nil {
+		showNew(id)
+	} else {
+		raiseRex()
+	}
 	return nil
 }
 

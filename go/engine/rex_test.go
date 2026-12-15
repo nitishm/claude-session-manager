@@ -155,9 +155,33 @@ func TestRexRunArguments(t *testing.T) {
 	if err := rexRun("/work/dir", "my session", "claude --resume abc"); err != nil {
 		t.Fatal(err)
 	}
-	want := "run --interactive --keep-open --cwd /work/dir --label my session -- sh -c claude --resume abc"
+	want := "run --interactive --keep-open --json --cwd /work/dir --label my session -- sh -c claude --resume abc"
 	if got := readLog(t, log)[0]; got != want {
 		t.Errorf("rex run args\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestRexRunShowsTheNewTab(t *testing.T) {
+	log := fakeRex(t, map[string]string{
+		"run --interactive": `{"window_id":"window:w","block_ids":["block:n"]}`,
+		"block inspect":     `{"session_id":"session:s","block":{"block_id":"block:n","window_id":"window:w","owner":"client:c"}}`,
+	})
+	if err := rexRun("/d", "lbl", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	calls := readLog(t, log)
+	if len(calls) != 3 || calls[1] != "block inspect block:n --json" ||
+		calls[2] != "-C client:c do session.select session_id=session:s window_id=window:w" {
+		t.Errorf("unexpected rex calls: %v", calls)
+	}
+}
+
+func TestParseRexRun(t *testing.T) {
+	if id, err := parseRexRun([]byte(`{"block_ids":["block:a","block:b"]}`)); err != nil || id != "block:a" {
+		t.Errorf("got %q, %v", id, err)
+	}
+	if _, err := parseRexRun([]byte(`{"block_ids":[]}`)); err == nil {
+		t.Error("want an error when no block is reported")
 	}
 }
 

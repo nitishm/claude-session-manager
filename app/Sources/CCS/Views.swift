@@ -11,10 +11,11 @@ struct StatusGlyph: View {
             if busy {
                 ProgressView().controlSize(.small)
             } else if let live = session.live {
+                let where_ = (live.host?.isEmpty == false) ? " in \(live.host!)" : ""
                 switch live.status {
-                case "idle": Image(systemName: "circle.fill").foregroundStyle(.green).help("running, idle")
-                case "busy": Image(systemName: "circle.lefthalf.filled").foregroundStyle(.orange).help("running, working")
-                default: Image(systemName: "questionmark.circle.fill").foregroundStyle(.blue).help("running, needs you")
+                case "idle": Image(systemName: "circle.fill").foregroundStyle(.green).help("running\(where_), idle")
+                case "busy": Image(systemName: "circle.lefthalf.filled").foregroundStyle(.orange).help("running\(where_), working")
+                default: Image(systemName: "questionmark.circle.fill").foregroundStyle(.blue).help("running\(where_), needs you")
                 }
             } else if session.pinned {
                 Image(systemName: "star.fill").foregroundStyle(.yellow).help("pinned")
@@ -186,7 +187,7 @@ struct DetailView: View {
     @ViewBuilder private var statusPill: some View {
         if let live = session.live {
             let (text, color): (String, Color) = live.status == "busy" ? ("Working", .orange) : (live.status == "idle" ? ("Running", .green) : ("Needs you", .blue))
-            Label(text, systemImage: "circle.fill").font(.caption.weight(.semibold)).foregroundStyle(color)
+            Label(text + ((live.host?.isEmpty == false) ? " · \(live.host!)" : ""), systemImage: "circle.fill").font(.caption.weight(.semibold)).foregroundStyle(color)
                 .padding(.horizontal, 8).padding(.vertical, 2).background(color.opacity(0.15), in: Capsule())
         } else {
             Text("Not running").font(.caption.weight(.medium)).foregroundStyle(.secondary)
