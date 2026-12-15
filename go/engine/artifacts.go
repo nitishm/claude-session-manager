@@ -38,6 +38,7 @@ func (e *Engine) readArtifacts(path string) []Artifact {
 	var out []Artifact
 	paths := map[string]string{} // artifact URL -> path it was published from
 	seen := map[string]bool{}
+	var mcp mcpTracker           // pages published through the claude-artifacts MCP server
 	docs := map[string]string{}  // Claude Docs create call id -> doc title, until its result names the URL
 	pages := map[string]string{} // html files the session wrote, as they stand at the end
 	rd := bufio.NewReaderSize(fh, 64<<10)
@@ -48,6 +49,9 @@ func (e *Engine) readArtifacts(path string) []Artifact {
 		}
 		if bytes.Contains(line, docMark) || (len(docs) > 0 && bytes.Contains(line, docURLMark)) {
 			trackDoc(line, docs, &out, seen)
+		}
+		if mcp.wants(line) {
+			mcp.track(line, &out, seen)
 		}
 		if bytes.Contains(line, frameMark) {
 			var d tlLine
