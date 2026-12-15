@@ -60,7 +60,8 @@ func rex(args ...string) ([]byte, error) {
 type rexBlock struct {
 	ID    string
 	Title string
-	PID   int
+	PID   int   // the program that set the title; 0 when none did
+	Procs []int // the shell, its ancestors and the foreground program in the block
 }
 
 // parseRexBlockIDs reads the ids out of `rex block ls --json`.
@@ -80,6 +81,35 @@ func parseRexBlockIDs(b []byte) ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// parseRexProcs reads the pids out of the result of `rex block call process`.
+func parseRexProcs(b []byte) ([]int, error) {
+	var d struct {
+		Child *struct {
+			PID int `json:"pid"`
+		} `json:"child"`
+		Foreground *struct {
+			PID int `json:"pid"`
+		} `json:"foreground"`
+		Ancestors []struct {
+			PID int `json:"pid"`
+		} `json:"ancestors"`
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, fmt.Errorf("rex: unreadable process info: %v", err)
+	}
+	var ps []int
+	if d.Foreground != nil {
+		ps = append(ps, d.Foreground.PID)
+	}
+	if d.Child != nil {
+		ps = append(ps, d.Child.PID)
+	}
+	for _, a := range d.Ancestors {
+		ps = append(ps, a.PID)
+	}
+	return ps, nil
 }
 
 // parseRexTitle reads the result of `rex block call title`.
@@ -140,18 +170,30 @@ func rexBlocks() ([]rexBlock, error) {
 			if err != nil {
 				continue
 			}
-			bs = append(bs, rexBlock{ID: id, Title: t, PID: pid})
+			blk := rexBlock{ID: id, Title: t, PID: pid}
+			if po, err := rex("block", "call", "-s", sid, "-b", id, "process"); err == nil {
+				blk.Procs, _ = parseRexProcs(po)
+			}
+			bs = append(bs, blk)
 		}
 	}
 	return bs, nil
 }
 
-// matchRexBlock returns the id of the block run by pid, else the one whose title is one of names. "" if none.
+// matchRexBlock returns the id of the block run by pid (the program that set its title, else any program
+// running in it), else the one whose title is one of names. "" if none.
 func matchRexBlock(bs []rexBlock, pid int, names ...string) string {
 	if pid > 0 {
 		for _, b := range bs {
 			if b.PID == pid {
 				return b.ID
+			}
+		}
+		for _, b := range bs {
+			for _, p := range b.Procs {
+				if p == pid {
+					return b.ID
+				}
 			}
 		}
 	}
@@ -162,12 +204,15 @@ func matchRexBlock(bs []rexBlock, pid int, names ...string) string {
 	return matchTerminal(lines, names...)
 }
 
+// raiseRex brings the Rex app to the front. Best effort: the app may already be in front.
+func raiseRex() { exec.Command("open", "-a", "Rex").Run() }
+
 // rexFocus selects a block (Rex switches to its tab) and brings the Rex app forward.
 func rexFocus(id string) error {
 	if _, err := rex("focus", id); err != nil {
 		return err
 	}
-	exec.Command("open", "-a", "Rex").Run() // best effort: the app may be named differently or already in front
+	raiseRex()
 	return nil
 }
 
@@ -182,8 +227,11 @@ func rexRun(dir, label, cmd string) error {
 		args = append(args, "--label", label)
 	}
 	args = append(args, "--", "sh", "-c", cmd)
-	_, err := rex(args...)
-	return err
+	if _, err := rex(args...); err != nil {
+		return err
+	}
+	raiseRex()
+	return nil
 }
 
 // rexShell opens a plain shell in a new Rex tab.
@@ -192,6 +240,9 @@ func rexShell(dir string) error {
 	if dir != "" {
 		args = append(args, "--cwd", dir)
 	}
-	_, err := rex(args...)
-	return err
+	if _, err := rex(args...); err != nil {
+		return err
+	}
+	raiseRex()
+	return nil
 }

@@ -97,7 +97,7 @@ func TestRexBlocksReadsEverySession(t *testing.T) {
 	log := fakeRex(t, map[string]string{
 		"ls -q":      "session:s1\nsession:s2",
 		"block ls":   `{"blocks":[{"block_id":"block:1"}]}`,
-		"block call": `{"title":"✳ fix login","owner":{"pid":7}}`,
+		"block call": `{"title":"✳ fix login","owner":{"pid":7},"child":{"pid":3},"foreground":{"pid":7},"ancestors":[{"pid":4},{"pid":3}]}`,
 	})
 	bs, err := rexBlocks()
 	if err != nil {
@@ -111,12 +111,37 @@ func TestRexBlocksReadsEverySession(t *testing.T) {
 		"ls -q",
 		"block ls -s session:s1 --json",
 		"block call -s session:s1 -b block:1 title",
+		"block call -s session:s1 -b block:1 process",
 		"block ls -s session:s2 --json",
 		"block call -s session:s2 -b block:1 title",
+		"block call -s session:s2 -b block:1 process",
 	}
 	got := readLog(t, log)
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("rex calls\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestMatchRexBlockByProcess(t *testing.T) {
+	bs := []rexBlock{
+		{ID: "block:1", Procs: []int{10, 11}},
+		{ID: "block:2", Procs: []int{20, 21, 22}}, // the title was never set; claude is the foreground program
+	}
+	if got := matchRexBlock(bs, 21, "no such title"); got != "block:2" {
+		t.Errorf("process match, got %q", got)
+	}
+	if got := matchRexBlock(bs, 99, "no such title"); got != "" {
+		t.Errorf("no match should be empty, got %q", got)
+	}
+}
+
+func TestParseRexProcs(t *testing.T) {
+	ps, err := parseRexProcs([]byte(`{"child":{"pid":3},"foreground":{"pid":7},"ancestors":[{"pid":4},{"pid":3}]}`))
+	if err != nil || len(ps) != 4 || ps[0] != 7 {
+		t.Fatalf("got %v, %v", ps, err)
+	}
+	if ps, err := parseRexProcs([]byte(`{"title":"x"}`)); err != nil || len(ps) != 0 {
+		t.Fatalf("no process info: got %v, %v", ps, err)
 	}
 }
 

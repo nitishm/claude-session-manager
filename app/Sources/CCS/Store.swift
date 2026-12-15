@@ -154,7 +154,11 @@ final class Store {
             let p = Process()
             p.executableURL = rex
             p.arguments = ["window", "new", "--cwd", dir]
-            do { try p.run(); return } catch { say("rex: \(error.localizedDescription)") }
+            do {
+                try p.run()
+                NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Rex.app")) // bring the new tab into view
+                return
+            } catch { say("rex: \(error.localizedDescription)") }
         }
         for app in ["Ghostty", "iTerm", "Utilities/Terminal"] {
             let a = URL(fileURLWithPath: "/Applications/\(app).app")
